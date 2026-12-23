@@ -36,7 +36,7 @@ test("all option bounds reject before HTTP", async () => {
     { timeout: Infinity },
     { timeout: "5" },
     { useCache: true },
-    ...[0, -1, 90.01, NaN, Infinity, true, "15"].map((requestTimeout) => ({ requestTimeout })),
+    ...[0, -1, 180.01, NaN, Infinity, true, "15"].map((requestTimeout) => ({ requestTimeout })),
   ];
   for (const options of bad)
     await assert.rejects(sdk.scrape([item("x")], { ...api.options, ...options }), RangeError);

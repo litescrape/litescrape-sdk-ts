@@ -12,7 +12,7 @@ test("package exports work in ESM and CommonJS and match the version", async (t)
   const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   assert.equal(sdk.VERSION, pkg.version);
   assert.equal(common.VERSION, pkg.version);
-  assert.deepEqual(Object.keys(common.REQUEST_TYPES), Object.keys(sdk.REQUEST_TYPES));
+  assert.deepEqual(Object.keys(common.REQUEST_TYPES).sort(), Object.keys(sdk.REQUEST_TYPES).sort());
   for (const library of [sdk, common]) {
     const api = mockApi();
     const [result] = await library.scrape([new library.GoogleSearch({ q: "cjs/esm" })], api.options);

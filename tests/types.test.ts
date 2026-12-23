@@ -3,6 +3,7 @@ import {
   GoogleSearch,
   GoogleMaps,
   GoogleAds,
+  HuggingFaceFiles,
   GooglePlayApps,
   GooglePlayReviews,
   AppleAppStoreSearch,
@@ -39,6 +40,11 @@ const companies: readonly string[] | null | undefined = levels.companies;
 const method: "GET" | "POST" = LevelsSearch.method;
 void companies;
 void method;
+
+const files: HuggingFaceFiles = new HuggingFaceFiles({ repo_id: "openai/gpt-oss-20b", path: "metal" });
+scrape([files, { endpoint: "huggingface_files", repo_id: "openai/gpt-oss-20b" }]);
+// @ts-expect-error Generated endpoints reflect required parameters too.
+new HuggingFaceFiles({ path: "metal" });
 
 // @ts-expect-error Endpoint discriminator must be valid.
 scrape([{ endpoint: "google", q: "x" }]);

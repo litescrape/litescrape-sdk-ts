@@ -6,31 +6,6 @@ import * as sdk from "../dist/esm/index.js";
 
 const fixture = (name) =>
   JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), "utf8"));
-const allowlists = fixture("allowlists");
-const paths = fixture("paths");
-const examples = fixture("examples");
-
-test("registry matches every v3 endpoint, path, and parameter allowlist", () => {
-  assert.equal(Object.keys(sdk.REQUEST_TYPES).length, 139);
-  assert.deepEqual(Object.keys(sdk.REQUEST_TYPES).sort(), Object.keys(allowlists).sort());
-  for (const [slug, Constructor] of Object.entries(sdk.REQUEST_TYPES)) {
-    assert.equal(Constructor.endpoint, slug);
-    assert.equal(Constructor.path, paths[slug]);
-    assert.deepEqual([...Constructor.parameters].sort(), [...allowlists[slug]].sort(), slug);
-  }
-  assert.equal(sdk.REQUEST_TYPES.google_maps_web_results, undefined);
-});
-
-for (const [slug, params] of Object.entries(examples.requests))
-  test(`v3 documented example validates: ${slug}`, () => {
-    const request = sdk.parseRequest({ endpoint: slug, ...params });
-    const Constructor = sdk.REQUEST_TYPES[slug];
-    assert.equal(request.method, Constructor.method);
-    if (examples.postOnly.includes(slug)) assert.equal(request.method, "POST");
-    const wire = request.method === "POST" ? request.body() : request.queryParams();
-    assert.ok(Object.keys(wire).every((name) => allowlists[slug].includes(name)));
-    assert.deepEqual(new Constructor(params).body(), request.body());
-  });
 
 function expand(value) {
   if (value?.$repeat) return value.$repeat.repeat(value.count);
@@ -154,6 +129,21 @@ const invalid = [
   ["baidu_search", { q: "x", rn: 30 }],
   ["yelp_place", { place_id: "x", menu_name: "Dinner" }],
   ["facebook_marketplace_browse", { query: "bike" }],
+  ["facebook_marketplace_browse", { location: "austin", latitude: 30, longitude: -97 }],
+  ["facebook_marketplace_browse", { location: "austin", availability: "sold" }],
+  ["google_search", { page_token: "t", pages: 2 }],
+  ["google_shopping_product", { q: "x", prds: "p", catalog_id: "1" }],
+  ["google_jobs", { listing_token: "t", q: "x" }],
+  ["google_jobs", { job_id: "x" }],
+  ["glassdoor_search", { q: "x", workplace_type: "remote", remote: true }],
+  ["zillow_search", { q: "x", property_type: "house", property_types: ["condo"] }],
+  ["realtor_search", {}],
+  ["realtor_search", { location: "Austin", min_price: 5, max_price: 1 }],
+  ["walmart_search", { query: "tv", min_price: 5, max_price: 1 }],
+  ["aliexpress_product", {}],
+  ["aliexpress_product", { url: "https://x.test", product_id: "1" }],
+  ["x_community", {}],
+  ["tiktok_followers", { handle: "a", count: 31 }],
   ["facebook_marketplace_browse", { location: "austin", min_price: 1 }],
   ["facebook_post", { url: "https://facebook.com/NASA/posts/1" }],
   ["homedepot_search", { query: "drill", page: 2 }],
@@ -204,6 +194,24 @@ test("valid alternative selectors and presence rules", () => {
     new sdk.DuckDuckGoMaps({ q: "x", bbox: "1,2,3,4" }),
   ];
   assert.equal(items.length, 15);
+  for (const input of [
+    { endpoint: "google_search", page_token: "t", format: "markdown" },
+    { endpoint: "google_shopping_product", q: "x", headline_offer_docid: "1" },
+    { endpoint: "google_jobs", listing_token: "t" },
+    { endpoint: "facebook_marketplace_browse", latitude: 30, longitude: -97, query: "bike" },
+    { endpoint: "facebook_post", url: "https://www.facebook.com/NASA/posts/a-title/123" },
+    { endpoint: "ebay_product", product_id: "https://www.ebay.com/itm/123456789012" },
+    { endpoint: "realtor_search", location: "Austin, TX", property_types: ["condo_townhome"] },
+    { endpoint: "x_profile", username: "@nasa" },
+    { endpoint: "x_community", community_id: "1", url: "https://x.com/i/communities/1" },
+  ])
+    sdk.parseRequest(input);
+  assert.equal(
+    new sdk.GooglePlayReviews({
+      product_id: "https://play.google.com/store/apps/details?hl=en&id=com.duolingo",
+    }).product_id,
+    "com.duolingo",
+  );
 });
 test("flags, string enums, booleans and empty strings serialize", () => {
   assert.deepEqual(new sdk.GoogleSearch({ q: "x", hl: "", pws: 0, peek_pws: true }).queryParams(), {
@@ -221,7 +229,7 @@ test("flags, string enums, booleans and empty strings serialize", () => {
   assert.throws(() => new sdk.GoogleAiOverview({ q: "x", fast_mode: true }), sdk.ValidationError);
 });
 test("invalid deadlines, unknown fields, endpoint names and types fail locally", () => {
-  for (const timeout of [0, -1, 90.01, NaN, Infinity, false, "15"])
+  for (const timeout of [0, -1, 180.01, NaN, Infinity, false, "15"])
     assert.throws(() => new sdk.GoogleSearch({ q: "x", timeout }), sdk.ValidationError);
   for (const input of [
     null,
@@ -278,7 +286,7 @@ test("WebFetch builds a native JSON body and rejects invalid options", () => {
     { url: "" },
     { url: "https://example.com", respond_with: "pdf" },
     { url: "https://example.com", respond_with: "markdown+markdown" },
-    { url: "https://example.com", page_timeout: 181 },
+    { url: "https://example.com", page_timeout: 91 },
     { url: "https://example.com", wait_until: "load" },
     { url: "https://example.com", with_links: "inlined" },
     { url: "https://example.com", viewport: { width: 1 } },

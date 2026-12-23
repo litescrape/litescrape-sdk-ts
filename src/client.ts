@@ -42,7 +42,7 @@ export interface ClientOptions {
 export interface ScrapeOptions extends ClientOptions {
   /** Lowers the key's synchronous concurrency cap; batch requests default to 32. */
   concurrency?: number;
-  /** Server deadline in seconds, >0 and <=90. An item's timeout overrides this. */
+  /** Server deadline in seconds, >0 and <=180; synchronous calls are capped at 100. An item's timeout overrides this. */
   requestTimeout?: number;
   batched?: boolean;
   /** Resume saved durable jobs; requires batched: true. Default: false. */
@@ -68,7 +68,7 @@ function checkArgs(options: ScrapeOptions): void {
   )
     throw new RangeError("timeout must be a finite positive number of seconds within the timer range");
   if (options.requestTimeout !== undefined && !timeoutSeconds.safeParse(options.requestTimeout).success)
-    throw new RangeError("requestTimeout must be a finite number greater than 0 and at most 90");
+    throw new RangeError("requestTimeout must be a finite number greater than 0 and at most 180");
   if (options.useCache && !options.batched) throw new RangeError("useCache requires batched: true");
 }
 

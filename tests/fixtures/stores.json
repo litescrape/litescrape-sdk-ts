@@ -2931,7 +2931,12 @@
       "rating",
       "sort_by",
       "num",
-      "next_page_token"
+      "next_page_token",
+      "app_versions",
+      "keywords",
+      "languages",
+      "end_date",
+      "recent_days"
     ],
     "cases": [
       {

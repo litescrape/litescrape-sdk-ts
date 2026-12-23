@@ -26,8 +26,9 @@ try {
   writeFileSync(
     consumer,
     `import assert from 'node:assert/strict';
-import { GoogleSearch, scrape } from 'litescrape-sdk';
+import { GoogleSearch, HuggingFaceFiles, scrape } from 'litescrape-sdk';
 assert.equal(new GoogleSearch({ q: 'packaged' }).queryParams().q, 'packaged');
+assert.equal(new HuggingFaceFiles({ repo_id: 'a/b' }).path, '/api/huggingface/files');
 assert.deepEqual(await scrape([]), []);
 `,
   );

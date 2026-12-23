@@ -75,15 +75,29 @@ export const playBooks = {
 };
 export const playMovies = { ...listing, movies_category: opt(category), age: opt(age) };
 export const playProduct = { ...playLocale, product_id: identifier, store, season_id: opt(identifier) };
+/** The package name inside a Play Store app link, as the API reads it. */
+const reviewedApp = z
+  .string()
+  .transform((value) =>
+    value.startsWith("https://play.google.com/store/apps/details?")
+      ? (new URL(value).searchParams.get("id") ?? value)
+      : value,
+  )
+  .pipe(identifier);
 export const playReviews = {
   ...playLocale,
-  product_id: identifier,
+  product_id: reviewedApp,
   store,
   platform: z.enum(["phone", "tablet", "watch", "chromebook", "tv"]).default("phone"),
   rating: opt(whole.pipe(z.number().min(1).max(5))),
   sort_by: whole.pipe(z.number().min(1).max(3)).default(1),
   num: whole.pipe(z.number().min(1).max(199)).default(40),
   next_page_token: opt(token),
+  app_versions: opt(cleanText.min(1).max(609)),
+  keywords: opt(cleanText.min(1).max(809)),
+  languages: opt(cleanText.min(2).max(8)),
+  end_date: opt(cleanText.regex(/^\d{4}-\d{2}-\d{2}$/)),
+  recent_days: opt(whole.pipe(z.number().min(1).max(36500))),
 };
 
 const tokenFields = ["next_page_token", "section_page_token", "see_more_token"];

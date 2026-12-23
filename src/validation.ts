@@ -32,7 +32,7 @@ export const flag = z
 export const strictBoolean = z.union([z.boolean(), z.enum(["true", "false"])]);
 /** Accepts the same spellings as strictBoolean, normalized to a JSON boolean for POST bodies. */
 export const jsonBoolean = strictBoolean.transform((value) => value === true || value === "true");
-export const timeoutSeconds = z.number().finite().gt(0).max(90);
+export const timeoutSeconds = z.number().finite().gt(0).max(180);
 export const device = z.enum(["desktop", "tablet", "mobile"]);
 
 type Bounds = { min?: number; max?: number };
@@ -55,6 +55,17 @@ export const choice = <const T extends readonly [number, ...number[]]>(...values
 export const isoDate = string(10, 10, /^\d{4}-\d{2}-\d{2}$/);
 /** Arrays are sent natively in JSON bodies and as JSON text in query strings. */
 export const list = <S extends z.ZodType>(item: S, min = 1, max = 100) => z.array(item).min(min).max(max);
+
+/** Accepted by every endpoint. */
+export const base = { timeout: optional(timeoutSeconds) };
+export const chatMessage = z.strictObject({
+  role: z.enum(["system", "user", "assistant"]),
+  content: z
+    .string()
+    .min(1)
+    .max(32000)
+    .refine((value) => value.trim().length > 0, "message content must not be blank"),
+});
 
 type Params = Record<string, unknown>;
 export type Rule = (params: Params, context: z.RefinementCtx) => void;
@@ -97,10 +108,10 @@ export const ordered =
   };
 /** A continuation token that already carries the original parameters and must be sent alone. */
 export const alone =
-  (field: string): Rule =>
+  (field: string, ...allowed: string[]): Rule =>
   (p, c) => {
     if (!has(p, field)) return;
-    const extra = Object.keys(p).filter((f) => f !== field && f !== "timeout" && has(p, f));
+    const extra = Object.keys(p).filter((f) => ![field, "timeout", ...allowed].includes(f) && has(p, f));
     if (extra.length) issue(c, `send ${field} alone, without ${extra.join(", ")}`);
   };
 export const unless =
@@ -134,11 +145,15 @@ export class ScrapeRequest<E extends string = string> {
   declare readonly timeout?: number | null;
   readonly #path: string;
   readonly #method: Method;
+  readonly #params: object & { endpoint: E };
 
   constructor(path: string, params: object & { endpoint: E }, prototype?: object, method: Method = "GET") {
     this.#path = path;
     this.#method = method;
-    Object.assign(this, params);
+    this.#params = freeze({ ...params });
+    // A parameter named like a member (Hugging Face's `path`) is sent but not exposed as a field.
+    for (const [name, value] of Object.entries(params))
+      if (!(name in ScrapeRequest.prototype)) Object.assign(this, { [name]: value });
     if (prototype) Object.setPrototypeOf(this, prototype);
     freeze(this);
   }
@@ -164,7 +179,7 @@ export class ScrapeRequest<E extends string = string> {
 
   /** Normalized parameters with native JSON values, omitting nulls at every level. */
   body(): Record<string, unknown> {
-    const { endpoint: _, ...params } = this as Record<string, unknown>;
+    const { endpoint: _, ...params } = this.#params as Record<string, unknown>;
     void _;
     return compact(params) as Record<string, unknown>;
   }
@@ -178,7 +193,7 @@ export class ScrapeRequest<E extends string = string> {
     const checked = timeoutSeconds.parse(timeout);
     return new ScrapeRequest(
       this.path,
-      { ...this, timeout: checked },
+      Object.assign({}, this.#params, { timeout: checked }),
       Object.getPrototypeOf(this),
       this.method,
     ) as this;

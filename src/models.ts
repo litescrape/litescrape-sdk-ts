@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { ValidationError, isObject } from "./errors.js";
 import {
+  base,
+  chatMessage,
   optional as opt,
   text,
   number,
@@ -9,7 +11,6 @@ import {
   flag,
   strictBoolean,
   jsonBoolean,
-  timeoutSeconds,
   device,
   string,
   int,
@@ -43,9 +44,11 @@ import {
   appleReviews,
 } from "./stores.js";
 
-export { ScrapeRequest } from "./validation.js";
+import * as generated from "./generated.js";
 
-const base = { timeout: opt(timeoutSeconds) };
+export { ScrapeRequest } from "./validation.js";
+export * from "./generated.js";
+
 const locale = { ...base, hl: opt(text), gl: opt(text), google_domain: opt(text) };
 const origin = { location: opt(text), uule: opt(text) };
 const originRules = [atMostOne("location", "uule")];
@@ -91,6 +94,7 @@ const search = {
   as_qdr: opt(text),
   as_rq: opt(text),
   as_sitesearch: opt(text),
+  resolve_all_links: opt(boolean),
 };
 const searchRules: Rule[] = [
   requireAny("q", "ludocid", "kgmid"),
@@ -109,9 +113,15 @@ const searchRules: Rule[] = [
 export const GoogleSearch = defineRequest(
   "google_search",
   "/api/google/search",
-  // page_token carries the original search parameters and is sent alone.
-  { ...search, fast_mode: opt(strictBoolean), page_token: opt(string(undefined, 32768)) },
-  [alone("page_token"), unless("page_token", searchRules)],
+  // page_token carries the original search parameters; only the output format can accompany it.
+  {
+    ...search,
+    fast_mode: opt(strictBoolean),
+    page_token: opt(string(undefined, 32768)),
+    format: opt(z.enum(["json", "markdown"])),
+    pages: opt(int(1, 3)),
+  },
+  [alone("page_token", "format"), unless("page_token", searchRules)],
 );
 export const GoogleAiOverview = defineRequest(
   "google_ai_overview",
@@ -130,6 +140,7 @@ export const GoogleAiMode = defineRequest(
     continuable: opt(boolean),
     subsequent_request_token: opt(text),
     image_url: opt(text),
+    resolve_all_links: opt(boolean),
   },
   [...originRules, atMostOne("image_url", "subsequent_request_token")],
 );
@@ -160,6 +171,8 @@ export const GoogleShopping = defineRequest(
     free_shipping: opt(boolean),
     on_sale: opt(boolean),
     small_business: opt(boolean),
+    condition: opt(z.enum(["ANY", "NEW", "USED", "REFURBISHED"])),
+    resolve_all_links: opt(boolean),
     start: opt(integer),
     num: opt(integer),
     device: opt(device),
@@ -188,6 +201,8 @@ export const GoogleShoppingProduct = defineRequest(
     ...origin,
     q: text,
     gpcid: opt(text),
+    catalog_id: opt(text),
+    resolve_all_links: opt(boolean),
     headline_offer_docid: opt(text),
     image_docid: opt(text),
     prds: opt(text),
@@ -195,9 +210,8 @@ export const GoogleShoppingProduct = defineRequest(
   },
   [
     ...originRules,
-    exactlyOne("gpcid", "prds"),
-    requires("headline_offer_docid", "gpcid"),
-    requires("image_docid", "gpcid"),
+    requireAny("gpcid", "headline_offer_docid", "prds"),
+    ...["gpcid", "catalog_id", "headline_offer_docid", "image_docid"].map((f) => atMostOne(f, "prds")),
   ],
 );
 export const GoogleLocal = defineRequest(
@@ -398,6 +412,7 @@ export const TripadvisorSearch = defineRequest(
     lat: opt(number),
     lon: opt(number),
     place_type: opt(z.enum(["all", "accommodation", "attraction", "attraction_product", "eatery", "geo"])),
+    page_token: opt(string(undefined, 16000)),
     start: opt(integer),
     num: opt(integer),
   },
@@ -489,7 +504,7 @@ const browser = {
   user_agent: opt(z.string().min(1).max(1024)),
   inject_page_script: opt(scripts),
   inject_frame_script: opt(scripts),
-  page_timeout: opt(int(1, 180)),
+  page_timeout: opt(int(1, 90)),
   locale: opt(
     z
       .string()
@@ -565,6 +580,7 @@ export const WebFetch = defineRequest(
     ),
     max_tokens: opt(int(500, 10_000_000)),
     base: opt(z.enum(["initial", "final"])),
+    with_redirect_chain: opt(jsonBoolean),
   },
   [],
   "POST",
@@ -589,10 +605,23 @@ export const GoogleImages = defineRequest("google_images", "/api/google/images",
   start: opt(int(0, 1000)),
   num: opt(int(1, 100)),
   device: opt(device),
+  license: opt(
+    z.enum([
+      "creative_commons",
+      "commercial_and_other",
+      "free_to_share",
+      "free_to_share_commercially",
+      "free_to_modify",
+      "free_to_modify_commercially",
+    ]),
+  ),
+  aspect: opt(z.enum(["tall", "square", "wide", "panoramic"])),
+  resolve_all_links: opt(boolean),
 });
 export const GoogleGemini = defineRequest("google_gemini", "/api/google/gemini", {
   ...base,
   prompt: string(1, 32000),
+  include_citations: opt(boolean),
   hl: opt(string(undefined, undefined, /^[a-zA-Z]{2,3}(?:-[a-zA-Z]{2,4})?$/)),
   continuable: opt(boolean),
   subsequent_request_token: opt(string(1, 32768)),
@@ -629,7 +658,11 @@ export const GoogleJobs = defineRequest(
   {
     ...base,
     ...jobPage,
-    q: jobText,
+    q: opt(jobText),
+    job_id: opt(jobText),
+    // From a job in a search response; reopens that job and is sent alone.
+    listing_token: opt(string(undefined, 16384)),
+    resolve_all_links: opt(boolean),
     page_token: opt(jobToken),
     hl: opt(googleHl),
     gl: opt(googleGl),
@@ -642,7 +675,14 @@ export const GoogleJobs = defineRequest(
     tbs: opt(string(1, 2048)),
     include_filters: opt(boolean),
   },
-  [continuation, paired("lat", "lon"), atMostOne("location", "uule", "lat"), requires("radius", "lat")],
+  [
+    alone("listing_token"),
+    unless("listing_token", [requireAny("q")]),
+    continuation,
+    paired("lat", "lon"),
+    atMostOne("location", "uule", "lat"),
+    requires("radius", "lat"),
+  ],
 );
 export const IndeedSearch = defineRequest(
   "indeed_search",
@@ -721,6 +761,10 @@ export const GlassdoorSearch = defineRequest(
     min_rating: opt(decimal(0, 5)),
     sort: opt(z.enum(["relevance", "date_asc", "date_desc"])),
     include_filters: opt(boolean),
+    url: opt(string(1, 2048)),
+    workplace_type: opt(z.enum(["remote", "hybrid", "onsite"])),
+    limit: opt(int(1, 20)),
+    include_company: opt(boolean),
   },
   [
     continuation,
@@ -728,6 +772,7 @@ export const GlassdoorSearch = defineRequest(
     atMostOne("location", "location_id"),
     requires("location_country", "location"),
     atMostOne("job_type", "job_types"),
+    atMostOne("workplace_type", "remote"),
     ordered("salary_min", "salary_max"),
   ],
 );
@@ -889,8 +934,8 @@ export const BingProduct = defineRequest("bing_product", "/api/bing/product", {
   product_token: string(1, 24000),
 });
 
-const braveCountry = string(undefined, undefined, /^(?:[a-z]{2}|all)$/);
-const braveLanguage = string(undefined, undefined, /^[a-z]{2}(?:-[a-z]{2})?$/);
+const braveCountry = string(undefined, undefined, /^(?:[A-Za-z]{2}|all)$/);
+const braveLanguage = string(undefined, undefined, /^[A-Za-z]{2}(?:-[A-Za-z]{2})?$/);
 export const BraveSearch = defineRequest("brave_search", "/api/brave/search", {
   ...base,
   q: string(1, 2048),
@@ -1225,6 +1270,7 @@ export const InstagramEmbed = defineRequest("instagram_embed", "/api/instagram/e
 const tiktokId = string(undefined, undefined, /^[0-9]{1,25}$/);
 const tiktokHandle = string(undefined, undefined, /^@?[A-Za-z0-9_.]{1,24}$/);
 const tiktokPage = { ...base, cursor: opt(tiktokId), count: opt(int(1, 35)) };
+const tiktokListPage = { ...tiktokPage, count: opt(int(1, 30)) };
 const tiktokUser = { handle: opt(tiktokHandle), user_id: opt(tiktokId) };
 const tiktokPost = { url: opt(string(undefined, 2048)), video_id: opt(tiktokId) };
 const tiktokSearch = {
@@ -1287,29 +1333,31 @@ export const TikTokCommentReplies = defineRequest(
 export const TikTokFollowing = defineRequest(
   "tiktok_following",
   "/api/tiktok/following",
-  { ...tiktokPage, ...tiktokUser },
+  { ...tiktokListPage, ...tiktokUser },
   oneUser,
 );
 export const TikTokFollowers = defineRequest(
   "tiktok_followers",
   "/api/tiktok/followers",
-  { ...tiktokPage, ...tiktokUser },
+  { ...tiktokListPage, ...tiktokUser },
   oneUser,
 );
+/** @deprecated Retired: the API answers 410 `endpoint_deprecated`. */
 export const TikTokSearchKeyword = defineRequest("tiktok_search_keyword", "/api/tiktok/search-keyword", {
   ...tiktokPage,
   ...tiktokSearch,
 });
+/** @deprecated Retired: the API answers 410 `endpoint_deprecated`. */
 export const TikTokSearchTop = defineRequest("tiktok_search_top", "/api/tiktok/search-top", {
   ...tiktokPage,
   ...tiktokSearch,
 });
 export const TikTokSearchHashtag = defineRequest("tiktok_search_hashtag", "/api/tiktok/search-hashtag", {
-  ...tiktokPage,
+  ...tiktokListPage,
   hashtag: string(1, 100, /^#?[^\s#/&?=]+$/),
 });
 export const TikTokSongVideos = defineRequest("tiktok_song_videos", "/api/tiktok/song-videos", {
-  ...tiktokPage,
+  ...tiktokListPage,
   clip_id: tiktokId,
 });
 export const TikTokTrendingFeed = defineRequest("tiktok_trending_feed", "/api/tiktok/trending-feed", {
@@ -1319,7 +1367,7 @@ export const TikTokTrendingFeed = defineRequest("tiktok_trending_feed", "/api/ti
 export const TikTokCollectionVideos = defineRequest(
   "tiktok_collection_videos",
   "/api/tiktok/collection-videos",
-  { ...tiktokPage, url: opt(string(undefined, 2048)), collection_id: opt(tiktokId) },
+  { ...tiktokListPage, url: opt(string(undefined, 2048)), collection_id: opt(tiktokId) },
   [exactlyOne("url", "collection_id")],
 );
 
@@ -1392,11 +1440,13 @@ const reviewDomain = z.enum([
   "amazon.se",
   "amazon.sg",
 ]);
+/** @deprecated Retired: the API answers 410 `endpoint_deprecated`. */
 export const AmazonFeaturedReviews = defineRequest(
   "amazon_featured_reviews",
   "/api/amazon/featured-reviews",
   { ...base, asin, amazon_domain: opt(reviewDomain) },
 );
+/** @deprecated Retired: the API answers 410 `endpoint_deprecated`. */
 export const AmazonMediaReviews = defineRequest(
   "amazon_media_reviews",
   "/api/amazon/media-reviews",
@@ -1411,23 +1461,13 @@ export const AmazonMediaReviews = defineRequest(
 );
 
 const upperCode = string(undefined, undefined, /^[A-Za-z]{2}$/).transform((value) => value.toUpperCase());
+/** @deprecated Retired: the API answers 410 `endpoint_deprecated`. */
 export const CopilotChatCompletions = defineRequest(
   "copilot_chat_completions",
   "/api/copilot/chat/completions",
   {
     ...base,
-    messages: list(
-      z.strictObject({
-        role: z.enum(["system", "user", "assistant"]),
-        content: z
-          .string()
-          .min(1)
-          .max(32000)
-          .refine((value) => value.trim().length > 0, "message content must not be blank"),
-      }),
-      1,
-      32,
-    ),
+    messages: list(chatMessage, 1, 32),
     model: opt(z.literal("copilot")),
     stream: opt(z.literal(false)),
     country: opt(upperCode),
@@ -1517,10 +1557,11 @@ export const EbayProduct = defineRequest(
   {
     ...base,
     ebay_domain: opt(ebayDomain),
-    product_id: string(undefined, undefined, /^[0-9]{12}$/),
+    product_id: string(undefined, 320, /^(?:[0-9]{12}|https:\/\/www\.ebay\..+)$/),
     locale: opt(text),
     lang: opt(string(undefined, 12, /^[a-z]{2,3}(?:-[A-Za-z]{2,4})?$/)),
     shipping_country: opt(text),
+    include_description: opt(boolean),
   },
   [
     (p, c) => {
@@ -1543,19 +1584,31 @@ export const EbaySeller = defineRequest("ebay_seller", "/api/ebay/seller", {
 });
 
 const xId = string(undefined, undefined, /^[1-9][0-9]{0,19}$/);
-const xUsername = string(undefined, undefined, /^[A-Za-z0-9_]{1,15}$/);
-export const XProfile = defineRequest("x_profile", "/api/x/profile", { ...base, username: xUsername });
+const xUsername = string(undefined, undefined, /^@?[A-Za-z0-9_]{1,15}$/);
+export const XProfile = defineRequest("x_profile", "/api/x/profile", {
+  ...base,
+  username: xUsername,
+  include_account_info: opt(boolean),
+});
 export const XPost = defineRequest("x_post", "/api/x/post", { ...base, post_id: xId });
 export const XUserPosts = defineRequest("x_user_posts", "/api/x/user-posts", {
   ...base,
   username: xUsername,
   cursor: opt(string(1, 4096, /^[A-Za-z0-9_+/=-]+$/)),
 });
-export const XCommunityPosts = defineRequest("x_community_posts", "/api/x/community-posts", {
-  ...base,
-  community_id: xId,
-});
-export const XCommunity = defineRequest("x_community", "/api/x/community", { ...base, community_id: xId });
+const xCommunity = { ...base, community_id: opt(xId), url: opt(text) };
+export const XCommunityPosts = defineRequest(
+  "x_community_posts",
+  "/api/x/community-posts",
+  { ...xCommunity, sort: opt(z.enum(["top", "latest"])) },
+  [requireAny("community_id", "url")],
+);
+export const XCommunity = defineRequest(
+  "x_community",
+  "/api/x/community",
+  { ...xCommunity, include_member_details: opt(boolean) },
+  [requireAny("community_id", "url")],
+);
 
 export const EventbriteSearch = defineRequest("eventbrite_search", "/api/eventbrite/search", {
   ...base,
@@ -1566,37 +1619,83 @@ export const EventbriteSearch = defineRequest("eventbrite_search", "/api/eventbr
 
 // Retailers share one search contract and one product-URL contract.
 const retailSearch = (lastPage = 100) => ({ ...base, query: string(1, 500), page: opt(int(1, lastPage)) });
+const retailPrice = opt(decimal(0, 1_000_000_000));
+const retailFilters = <const Sort extends readonly [string, ...string[]]>(...sort: Sort) => ({
+  min_price: retailPrice,
+  max_price: retailPrice,
+  sort: opt(z.enum(sort)),
+});
+const retailRules = [ordered("min_price", "max_price")];
 const retailProduct = { ...base, url: string(1, 4096) };
 const storeId = { store_id: opt(string(1, 8, /^[0-9]{1,8}$/)) };
-export const WalmartSearch = defineRequest("walmart_search", "/api/walmart/search", retailSearch());
+export const WalmartSearch = defineRequest(
+  "walmart_search",
+  "/api/walmart/search",
+  {
+    ...retailSearch(),
+    ...retailFilters("best_match", "best_seller", "price_low", "price_high", "rating_high", "new"),
+    facet: opt(text),
+  },
+  retailRules,
+);
 export const WalmartProduct = defineRequest("walmart_product", "/api/walmart/product", retailProduct);
 export const HomeDepotSearch = defineRequest("homedepot_search", "/api/homedepot/search", retailSearch(1));
 export const HomeDepotProduct = defineRequest("homedepot_product", "/api/homedepot/product", retailProduct);
-export const TargetSearch = defineRequest("target_search", "/api/target/search", {
-  ...retailSearch(),
-  ...storeId,
-});
+export const TargetSearch = defineRequest(
+  "target_search",
+  "/api/target/search",
+  {
+    ...retailSearch(),
+    ...storeId,
+    ...retailFilters("best_match", "price_low", "price_high", "rating_high"),
+  },
+  retailRules,
+);
 export const TargetProduct = defineRequest("target_product", "/api/target/product", {
   ...retailProduct,
   ...storeId,
 });
-export const EtsySearch = defineRequest("etsy_search", "/api/etsy/search", retailSearch());
+export const EtsySearch = defineRequest(
+  "etsy_search",
+  "/api/etsy/search",
+  { ...retailSearch(), ...retailFilters("relevance", "newest", "price_low", "price_high") },
+  retailRules,
+);
 export const EtsyProduct = defineRequest("etsy_product", "/api/etsy/product", retailProduct);
-export const BestBuySearch = defineRequest("bestbuy_search", "/api/bestbuy/search", {
-  ...retailSearch(),
-  ...storeId,
-});
+export const BestBuySearch = defineRequest(
+  "bestbuy_search",
+  "/api/bestbuy/search",
+  {
+    ...retailSearch(),
+    ...storeId,
+    ...retailFilters("best_match", "price_low", "price_high", "new", "rating_high"),
+  },
+  retailRules,
+);
 export const BestBuyProduct = defineRequest("bestbuy_product", "/api/bestbuy/product", {
   ...retailProduct,
   ...storeId,
 });
 export const WayfairSearch = defineRequest("wayfair_search", "/api/wayfair/search", retailSearch());
 export const WayfairProduct = defineRequest("wayfair_product", "/api/wayfair/product", retailProduct);
-export const AliExpressSearch = defineRequest("aliexpress_search", "/api/aliexpress/search", retailSearch());
+export const AliExpressSearch = defineRequest(
+  "aliexpress_search",
+  "/api/aliexpress/search",
+  { ...retailSearch(), ...retailFilters("best_match", "best_seller", "price_low", "price_high") },
+  retailRules,
+);
 export const AliExpressProduct = defineRequest(
   "aliexpress_product",
   "/api/aliexpress/product",
-  retailProduct,
+  {
+    ...base,
+    url: opt(string(1, 4096)),
+    product_id: opt(string(undefined, undefined, /^[0-9]{1,20}$/)),
+    include_offer: opt(boolean),
+    include_feedback: opt(boolean),
+  },
+  [exactlyOne("url", "product_id")],
+  "POST",
 );
 export const KrogerSearch = defineRequest("kroger_search", "/api/kroger/search", {
   ...retailSearch(1),
@@ -1644,6 +1743,7 @@ const rangeRules = [
   ordered("min_beds", "max_beds"),
   ordered("min_sqft", "max_sqft"),
 ];
+const homeType = z.enum(["house", "condo", "townhouse", "multi_family", "land", "manufactured", "apartment"]);
 export const ZillowSearch = defineRequest(
   "zillow_search",
   "/api/zillow/search",
@@ -1653,13 +1753,56 @@ export const ZillowSearch = defineRequest(
     q: opt(string(1, 200)),
     map_bounds: opt(text),
     status: opt(z.enum(["for_sale", "for_rent", "sold"])),
-    property_type: opt(
-      z.enum(["house", "condo", "townhouse", "multi_family", "land", "manufactured", "apartment"]),
+    property_type: opt(homeType),
+    property_types: opt(list(homeType)),
+    listing_types: opt(
+      list(
+        z.enum([
+          "fsba",
+          "fsbo",
+          "new_construction",
+          "coming_soon",
+          "auction",
+          "foreclosure",
+          "foreclosed",
+          "preforeclosure",
+        ]),
+      ),
     ),
-    sort: opt(z.enum(["recommended", "newest", "price_asc", "price_desc", "beds", "sqft"])),
+    days_on_zillow: opt(
+      z.enum([
+        "1_day",
+        "1_week",
+        "2_weeks",
+        "1_month",
+        "3_months",
+        "6_months",
+        "12_months",
+        "24_months",
+        "36_months",
+      ]),
+    ),
+    include_pending: opt(boolean),
+    include_backup_offers: opt(boolean),
+    include_room_for_rent: opt(boolean),
+    only_price_reductions: opt(boolean),
+    sort: opt(
+      z.enum([
+        "recommended",
+        "newest",
+        "price_asc",
+        "price_desc",
+        "beds",
+        "sqft",
+        "baths",
+        "rental_priority",
+        "recently_changed",
+      ]),
+    ),
     page: opt(int(1, 20)),
+    limit: opt(int(1, 25)),
   },
-  [exactlyOne("q", "map_bounds"), ...rangeRules],
+  [exactlyOne("q", "map_bounds"), atMostOne("property_type", "property_types"), ...rangeRules],
 );
 export const ZillowProperty = defineRequest(
   "zillow_property",
@@ -1708,10 +1851,43 @@ export const RedfinSearch = defineRequest(
   ],
 );
 export const RedfinProperty = defineRequest("redfin_property", "/api/redfin/property", propertyUrl);
-export const RealtorSearch = defineRequest("realtor_search", "/api/realtor/search", {
-  ...listingUrl,
-  limit: opt(int(1, 200)),
-});
+export const RealtorSearch = defineRequest(
+  "realtor_search",
+  "/api/realtor/search",
+  {
+    ...base,
+    url: opt(string(undefined, 4096)),
+    limit: opt(int(1, 200)),
+    location: opt(string(1, 100)),
+    search_mode: opt(z.enum(["for_sale", "sold", "for_rent"])),
+    page: opt(int(1, 100)),
+    min_price: opt(int(0)),
+    max_price: opt(int(0)),
+    min_beds: opt(int(0, 100)),
+    min_baths: opt(int(0, 100)),
+    property_types: opt(
+      list(
+        z.enum([
+          "single_family",
+          "townhomes",
+          "condo_townhome",
+          "multi_family",
+          "land",
+          "farm",
+          "manufactured",
+          "mobile",
+          "apartment",
+          "coop",
+          "duplex_triplex",
+        ]),
+      ),
+    ),
+    statuses: opt(list(z.enum(["for_sale", "ready_to_build", "pending", "coming_soon", "contingent"]))),
+    keyword: opt(string(1, 100)),
+    include_taxes: opt(boolean),
+  },
+  [exactlyOne("url", "location"), ordered("min_price", "max_price")],
+);
 export const RealtorProperty = defineRequest("realtor_property", "/api/realtor/property", propertyUrl);
 export const ApartmentsSearch = defineRequest("apartments_search", "/api/apartments/search", listingUrl);
 export const ApartmentsProperty = defineRequest(
@@ -1747,7 +1923,7 @@ export const FacebookPost = defineRequest("facebook_post", "/api/facebook/post",
   url: string(
     undefined,
     400,
-    /^https:\/\/www\.facebook\.com\/[A-Za-z0-9][A-Za-z0-9._-]*\/posts\/(?:[0-9]+|pfbid[A-Za-z0-9]+)\/?$/,
+    /^https:\/\/www\.facebook\.com\/[A-Za-z0-9][A-Za-z0-9._-]*\/posts\/(?:[A-Za-z0-9_-]+\/)?(?:[0-9]+|pfbid[A-Za-z0-9]+)\/?$/,
   ),
 });
 export const FacebookPagePosts = defineRequest("facebook_page_posts", "/api/facebook/page-posts", {
@@ -1762,20 +1938,36 @@ export const FacebookMarketplaceBrowse = defineRequest(
     limit: opt(int(1, 26)),
     location: opt(facebookName),
     query: opt(facebookQuery),
+    latitude: opt(decimal(-90, 90)),
+    longitude: opt(decimal(-180, 180)),
     radius_km: opt(int(1, 500)),
     min_price: opt(decimal(0, 10_000_000)),
     max_price: opt(decimal(0, 10_000_000)),
-    sort_by: opt(z.enum(["price_ascend", "price_descend", "creation_time_descend"])),
+    sort_by: opt(
+      z.enum(["suggested", "distance_ascend", "price_ascend", "price_descend", "creation_time_descend"]),
+    ),
+    availability: opt(z.enum(["available", "sold", "all"])),
+    delivery_method: opt(z.enum(["all", "local_pickup", "shipping"])),
     condition: opt(z.enum(["new", "used_like_new", "used_good", "used_fair"])),
     days_since_listed: opt(int(1, 30)),
     continuation_token: opt(string(1, 32768, /^m1\.[A-Za-z0-9_-]+$/)),
   },
   [
-    requires("query", "location"),
-    requires("radius_km", "location"),
-    ...["min_price", "max_price", "sort_by", "condition", "days_since_listed", "continuation_token"].map(
-      (f) => requires(f, "query"),
-    ),
+    paired("latitude", "longitude"),
+    atMostOne("location", "latitude"),
+    (p, c) => {
+      if (has(p, "query") || has(p, "radius_km")) requireAny("location", "latitude")(p, c);
+    },
+    ...[
+      "min_price",
+      "max_price",
+      "sort_by",
+      "condition",
+      "availability",
+      "delivery_method",
+      "days_since_listed",
+      "continuation_token",
+    ].map((f) => requires(f, "query")),
     ordered("min_price", "max_price"),
   ],
 );
@@ -1784,7 +1976,13 @@ export const FacebookReel = defineRequest("facebook_reel", "/api/facebook/reel",
   url: string(undefined, 150, /^https:\/\/www\.facebook\.com\/reel\/[0-9]{1,30}\/?$/),
 });
 
+type Generated = typeof generated;
+type GeneratedTypes = { [Name in keyof Generated as Generated[Name]["endpoint"]]: Generated[Name] };
+
 export const REQUEST_TYPES = Object.freeze({
+  ...(Object.fromEntries(
+    Object.values(generated).map((type) => [type.endpoint, type]),
+  ) as unknown as GeneratedTypes),
   google_search: GoogleSearch,
   google_ai_overview: GoogleAiOverview,
   google_ai_mode: GoogleAiMode,

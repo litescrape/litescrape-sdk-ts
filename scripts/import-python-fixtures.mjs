@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 
 // Mechanical import of the Store contract cases from the Python SDK; does not require Python.
-// The endpoint catalog (allowlists, paths, examples) comes from scripts/import-v3-catalog.mjs.
+// The endpoint catalog (tests/fixtures/contract.json) comes from scripts/import-v3-catalog.mjs.
 const source = process.argv[2];
 if (!source) throw new Error("Usage: node scripts/import-python-fixtures.mjs <python-sdk-checkout>");
 const destination = new URL("../tests/fixtures/", import.meta.url);
