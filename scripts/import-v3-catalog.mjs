@@ -22,8 +22,6 @@ const SLUGS = {
 const BRANDS = { 1688: "Alibaba1688", arxiv: "Arxiv", ebay: "Ebay", eprice: "Eprice" };
 // Routes sent differently from the rule in readContract.
 const METHODS = {
-  // Boolean options are only read from a JSON body.
-  "/api/aliexpress/product": "POST",
   // Arrays are also read as JSON text in the query string.
   "/api/realtor/search": "GET",
   "/api/zillow/search": "GET",

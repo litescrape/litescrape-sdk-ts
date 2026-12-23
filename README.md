@@ -211,7 +211,7 @@ deadline. A `TransportError` alone does not establish whether an attempt was bil
 | `AlcampoProduct`               | `alcampo_product`                 | `GET /api/alcampo/product`                 |
 | `AlcampoSearch`                | `alcampo_search`                  | `GET /api/alcampo/search`                  |
 | `AlibabaSearch`                | `alibaba_search`                  | `GET /api/alibaba/search`                  |
-| `AliExpressProduct`            | `aliexpress_product`              | `POST /api/aliexpress/product`             |
+| `AliExpressProduct`            | `aliexpress_product`              | `GET /api/aliexpress/product`              |
 | `AliExpressReviews`            | `aliexpress_reviews`              | `GET /api/aliexpress/reviews`              |
 | `AliExpressSearch`             | `aliexpress_search`               | `GET /api/aliexpress/search`               |
 | `AliExpressStore`              | `aliexpress_store`                | `GET /api/aliexpress/store`                |

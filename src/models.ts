@@ -1695,7 +1695,6 @@ export const AliExpressProduct = defineRequest(
     include_feedback: opt(boolean),
   },
   [exactlyOne("url", "product_id")],
-  "POST",
 );
 export const KrogerSearch = defineRequest("kroger_search", "/api/kroger/search", {
   ...retailSearch(1),
