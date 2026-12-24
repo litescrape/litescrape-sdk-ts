@@ -1,6 +1,6 @@
 {
   "name": "litescrape-sdk",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "TypeScript SDK for the Litescrape API: validated, concurrent, retrying calls and durable batches.",
   "type": "module",
   "main": "./dist/cjs/index.js",
